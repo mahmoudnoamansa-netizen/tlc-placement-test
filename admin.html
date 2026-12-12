@@ -857,6 +857,7 @@
         if (rResp.ok && rResp.reading) {
           readingData = rResp.reading;
           sub._readingQuality = readingData.audio_quality;
+          if (readingData.transcript !== undefined) sub.ReadingTranscript = readingData.transcript;
           sub.ReadingNoteAR = readingData.arabic_note || sub.ReadingNoteAR;
           if (readingData.audio_quality === 'unusable') {
             sub.FlaggedWordsJSON = JSON.stringify([]);
@@ -907,6 +908,9 @@
           sub.CorrectedSpeakingJSON = JSON.stringify(normalizeCorrections(speakingData.corrections));
           sub.BetterSpeaking = speakingData.better_version || '';
           sub.SpeakingNoteAR = speakingData.arabic_note || sub.SpeakingNoteAR;
+          sub.SpeakingScriptedFlag = speakingData.sounds_scripted
+            ? ('SCRIPTED: ' + (speakingData.scripted_note || 'Sounds read from a script.'))
+            : '';
           state.skillProgress.speaking = speakingData.audio_quality === 'unusable' ? 'warn' : 'done';
         } else {
           state.skillProgress.speaking = 'error';
@@ -933,6 +937,10 @@
         if (lResp.ok && lResp.level) {
           sub._suggestedCefr = lResp.level.suggested_cefr;
           sub._suggestedRationale = lResp.level.rationale;
+          sub.SuggestedCEFR = lResp.level.suggested_cefr;
+          sub.SuggestedRationale = lResp.level.rationale;
+          sub.AIStatus = 'done';
+          sub.AIError = '';
           state.skillProgress.level = 'done';
         } else {
           state.skillProgress.level = 'error';
@@ -975,7 +983,7 @@
       return `
         <div class="audio-box">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-            <strong style="font-size:13px; color:var(--navy);">${esc(label)} (.webm)</strong>
+            <strong style="font-size:13px; color:var(--navy);">${esc(label)} Audio</strong>
             <div style="display:flex; gap:8px;">
               <a class="btn btn-outline btn-sm" href="${esc(url)}" target="_blank" rel="noopener">Drive</a>
               <a class="btn btn-primary btn-sm" href="${esc(downloadUrl)}" target="_blank" rel="noopener">Download</a>
@@ -1006,7 +1014,11 @@
         <div class="card">
           <div class="section-hdr">
             <div>
-              <h2>${esc(sub.Name)} <span class="badge-pill badge-gold" style="margin-inline-start:8px;">Suggested: ${esc(sub._suggestedCefr || sub.ApprovedCEFR || sub.ProvisionalCEFR)}</span></h2>
+              <h2>
+                ${esc(sub.Name)}
+                <span class="badge-pill badge-gold" style="margin-inline-start:8px;">Suggested: ${esc(sub._suggestedCefr || sub.SuggestedCEFR || sub.ApprovedCEFR || sub.ProvisionalCEFR)}</span>
+                ${sub.AIStatus ? `<span class="badge-pill ${sub.AIStatus === 'done' ? 'badge-approved' : (sub.AIStatus === 'failed' ? 'badge-error' : 'badge-pending')}" style="margin-inline-start:6px;">AI: ${esc(sub.AIStatus)}</span>` : ''}
+              </h2>
               <div style="font-size:13px; color:var(--text-secondary); margin-top:4px;">
                 ${esc(sub.Email)} • WhatsApp: <a href="https://wa.me/${esc(waClean)}" target="_blank" rel="noopener" style="color:var(--navy); font-weight:600;">${esc(sub.WhatsApp)}</a> • ${esc(sub.TargetTrack)} • ${esc(sub.Timestamp)}
               </div>
@@ -1030,7 +1042,8 @@
           <div style="font-size:13px; background:#F8FAFC; border:1px solid var(--border); border-radius:10px; padding:10px 14px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
             <span>
               <strong>Objective Summary:</strong> ${esc(sub.Rationale)}
-              ${sub._suggestedRationale ? `<br /><strong style="color:var(--crimson);">AI Level Suggestion (${esc(sub._suggestedCefr)}):</strong> ${esc(sub._suggestedRationale)}` : ''}
+              ${(sub._suggestedRationale || sub.SuggestedRationale) ? `<br /><strong style="color:var(--crimson);">AI Level Suggestion (${esc(sub._suggestedCefr || sub.SuggestedCEFR || '')}):</strong> ${esc(sub._suggestedRationale || sub.SuggestedRationale)}` : ''}
+              ${sub.AIError ? `<br /><strong style="color:var(--crimson);">AI Queue Error:</strong> ${esc(sub.AIError)}` : ''}
             </span>
             <span style="color:var(--text-secondary);">Tab switches: <strong>${esc(integrity.tabBlurCount ?? 0)}</strong> | Pastes: <strong>${esc(integrity.pasteCount ?? 0)}</strong> | Time: <strong>${mins} min</strong></span>
           </div>
@@ -1074,6 +1087,7 @@
             <div>
               ${renderAudioBlock(sub.SpeakingAudioURL, 'Speaking')}
               ${sub._speakingQuality === 'unusable' ? `<div style="margin-top:8px; color:var(--crimson); font-size:13px; font-weight:600;">⚠ Speaking audio was silent or unusable — no transcript invented.</div>` : ''}
+              ${sub.SpeakingScriptedFlag ? `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:#FEF2F2; border:1px solid #FECACA; color:var(--crimson); font-size:12.5px; font-weight:600;">⚠ ${esc(sub.SpeakingScriptedFlag)}</div>` : ''}
               <div style="margin-top:10px;">
                 <label class="field-label" for="speakingTransEdit">4- Speaking: Verbatim Transcript</label>
                 <textarea id="speakingTransEdit" class="textarea">${esc(sub.SpeakingTranscript || '')}</textarea>
@@ -1163,6 +1177,17 @@
       renderProgressStrip();
 
       $('autoAnalyzeBtn').addEventListener('click', () => runAutoAnalyze(sub));
+      $('finalCefrInput').addEventListener('change', () => {
+        const chosen = $('finalCefrInput').value;
+        if (!chosen) return;
+        const curCourse = $('courseInput').value.trim();
+        if (curCourse && /—\s*(A1|A2|B1|B2|C1|C2)\s*$/i.test(curCourse)) {
+          $('courseInput').value = curCourse.replace(/—\s*(A1|A2|B1|B2|C1|C2)\s*$/i, `— ${chosen}`);
+        } else if (!curCourse && sub.TargetTrack) {
+          $('courseInput').value = `${sub.TargetTrack} — ${chosen}`;
+        }
+        sub.EditedReportHTML = '';
+      });
       $('pasteChatBtn').addEventListener('click', () => {
         $('pasteRawInput').value = '';
         $('pasteChatModal').classList.add('open');
@@ -1312,7 +1337,7 @@
                 </td>
                 <td>
                   <strong>Estimated CEFR Level / المستوى المتوقع</strong><br />
-                  ${esc(sub.ProvisionalCEFR)}
+                  ${esc(sub.ApprovedCEFR || sub.ProvisionalCEFR)}
                 </td>
               </tr>
             </tbody>
@@ -1359,7 +1384,12 @@
             ${sub._readingQuality === 'unusable'
               ? `<p style="font-size:13px; color:#CC171D; font-weight:600; margin:0;">Reading audio was missing or silent — please verify recording.</p>`
               : (flagged.length
-                  ? flagged.map((w, idx) => `<div style="font-size:13.5px; margin:5px 0;" lang="en" dir="ltr">${/^\d+\./.test(w) ? esc(w) : `${idx + 1}. ${esc(w)}`}</div>`).join('')
+                  ? flagged.map((w, idx) => {
+                      const line = typeof w === 'string'
+                        ? w
+                        : `${w.word} → said "${w.said}"${w.correct_pronunciation ? `  (correct: ${w.correct_pronunciation})` : ''}`;
+                      return `<div style="font-size:13.5px; margin:5px 0;" lang="en" dir="ltr">${/^\d+\./.test(line) ? esc(line) : `${idx + 1}. ${esc(line)}`}</div>`;
+                    }).join('')
                   : `<p style="font-size:13px; color:var(--text-secondary); margin:0;">No mispronounced words flagged.</p>`)
             }
           </div>
@@ -1493,7 +1523,24 @@
       showToast('Downloaded .doc file!');
     });
 
-    $('printReportBtn').addEventListener('click', () => window.print());
+    $('printReportBtn').addEventListener('click', () => {
+      const sub = state.submissions.find(s => s.SubmissionID === state.selectedId);
+      const chosen = $('finalCefrInput') ? $('finalCefrInput').value : (sub && sub.ApprovedCEFR);
+      if (!chosen) {
+        showToast('Choose the final CEFR level first.');
+        return;
+      }
+      const prevTitle = document.title;
+      const cleanName = (sub && sub.Name ? String(sub.Name).trim().replace(/[\\/:*?"<>|]+/g, '') : 'TLC Placement Report');
+      document.title = cleanName || 'TLC Placement Report';
+      const restore = () => {
+        document.title = prevTitle;
+        window.removeEventListener('afterprint', restore);
+      };
+      window.addEventListener('afterprint', restore);
+      window.print();
+      setTimeout(restore, 2000);
+    });
     $('closeReportBtn').addEventListener('click', () => $('reportModal').classList.remove('open'));
     $('reportModal').addEventListener('click', e => { if (e.target === $('reportModal')) $('reportModal').classList.remove('open'); });
     $('aiModal').addEventListener('click', e => { if (e.target === $('aiModal')) $('aiModal').classList.remove('open'); });

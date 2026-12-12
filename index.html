@@ -1003,11 +1003,6 @@ Years later, Alex had transformed his life. He had built a successful career, st
 
     const READING_PASSAGE_2 = `In modern international workplaces, technical knowledge alone is rarely enough for career advancement. Employers consistently report that clear, empathetic communication—especially in English—is what distinguishes top-performing professionals from average candidates. When a team member can explain a complex problem concisely, listen actively to a client's concerns, and summarize next steps without ambiguity, misunderstandings drop dramatically. Consequently, organizations are shifting away from memorizing isolated grammar rules toward scenario-based coaching that prepares staff for real workplace communication.`;
 
-    const READING_TARGET_WORDS = [
-      'once upon a time', 'struggled', 'overwhelmed', 'difficulties', 'self-doubt',
-      'seminars', 'setbacks', 'determined', 'opportunities', 'achievements', 'resilience'
-    ];
-
     const READING_ITEMS = [
       { id: 'r1', text: 1, q: '1. [Text 1] How did Alex feel at the beginning of the story?', opts: ['Lost and struggling with self-doubt', 'Confident and independent', 'Excited about his business', 'Angry at his colleagues'] },
       { id: 'r2', text: 1, q: '2. [Text 1] How did Alex start investing in himself?', opts: ['By reading personal development books and attending seminars', 'By borrowing money from friends', 'By moving to another country', 'By quitting his job'] },
@@ -1046,6 +1041,8 @@ Years later, Alex had transformed his life. He had built a successful career, st
         listeningPlaysB: 0,
         reading: {},
         readingAudioBase64: '',
+        readingAudioMime: '',
+        readingAudioExt: '',
         readingAudioUrl: '',
         readingTranscript: '',
         readingAttempts: 0,
@@ -1053,6 +1050,8 @@ Years later, Alex had transformed his life. He had built a successful career, st
         writingText: '',
         speakingTopic: SPEAKING_PROMPTS[0],
         speakingAudioBase64: '',
+        speakingAudioMime: '',
+        speakingAudioExt: '',
         speakingAudioUrl: '',
         speakingTranscript: '',
         speakingAttempts: 0
@@ -1398,16 +1397,23 @@ Years later, Alex had transformed his life. He had built a successful career, st
 
         recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
         recorder.onstop = () => {
-          const blob = new Blob(chunks, { type: 'audio/webm' });
+          const rawMime = recorder.mimeType || (chunks[0] && chunks[0].type) || 'audio/webm';
+          const realMime = normalizeRecordedMime(rawMime);
+          const realExt = extFromMime(realMime);
+          const blob = new Blob(chunks, { type: realMime });
           const url = URL.createObjectURL(blob);
           const reader = new FileReader();
           reader.onloadend = () => {
             if (target === 'reading') {
               state.answers.readingAudioUrl = url;
               state.answers.readingAudioBase64 = reader.result;
+              state.answers.readingAudioMime = realMime;
+              state.answers.readingAudioExt = realExt;
             } else {
               state.answers.speakingAudioUrl = url;
               state.answers.speakingAudioBase64 = reader.result;
+              state.answers.speakingAudioMime = realMime;
+              state.answers.speakingAudioExt = realExt;
             }
             saveLocal();
             renderExamBody();
@@ -1426,18 +1432,43 @@ Years later, Alex had transformed his life. He had built a successful career, st
       }
     }
 
+    function normalizeRecordedMime(rawMime, filename) {
+      let m = String(rawMime || '').split(';')[0].trim().toLowerCase();
+      if (m === 'video/mp4' || m === 'audio/x-m4a' || m === 'audio/m4a') m = 'audio/mp4';
+      if (m === 'video/webm') m = 'audio/webm';
+      if (m === 'audio/mp3') m = 'audio/mpeg';
+      if (m === 'audio/x-wav' || m === 'audio/wave') m = 'audio/wav';
+      if (m && m.startsWith('audio/')) return m;
+      const ext = String(filename || '').split('.').pop().toLowerCase();
+      const map = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', ogg: 'audio/ogg', mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac', flac: 'audio/flac' };
+      return map[ext] || 'audio/webm';
+    }
+
+    function extFromMime(mime, filename) {
+      const fromName = String(filename || '').includes('.') ? String(filename).split('.').pop().replace(/[^a-z0-9]/gi, '').toLowerCase() : '';
+      if (fromName) return fromName;
+      const map = { 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/aac': 'aac', 'audio/flac': 'flac' };
+      return map[mime] || 'webm';
+    }
+
     function handleFallbackUpload(ev, target) {
       const file = ev.target.files[0];
       if (!file) return;
+      const realMime = normalizeRecordedMime(file.type, file.name);
+      const realExt = extFromMime(realMime, file.name);
       const url = URL.createObjectURL(file);
       const reader = new FileReader();
       reader.onloadend = () => {
         if (target === 'reading') {
           state.answers.readingAudioUrl = url;
           state.answers.readingAudioBase64 = reader.result;
+          state.answers.readingAudioMime = realMime;
+          state.answers.readingAudioExt = realExt;
         } else {
           state.answers.speakingAudioUrl = url;
           state.answers.speakingAudioBase64 = reader.result;
+          state.answers.speakingAudioMime = realMime;
+          state.answers.speakingAudioExt = realExt;
         }
         saveLocal();
         renderExamBody();
@@ -1685,11 +1716,6 @@ Years later, Alex had transformed his life. He had built a successful career, st
       const btn = document.getElementById('confirmSubmitBtn');
       btn.disabled = true;
 
-      const rTrans = (state.answers.readingTranscript || '').toLowerCase();
-      const flaggedWords = rTrans
-        ? READING_TARGET_WORDS.filter(w => !rTrans.includes(w.toLowerCase())).map(w => `${w} → check pronunciation`)
-        : [];
-
       const payload = {
         action: 'submitTest',
         candidate: {
@@ -1703,14 +1729,18 @@ Years later, Alex had transformed his life. He had built a successful career, st
           listening: state.answers.listening,
           reading: state.answers.reading,
           readingTranscript: state.answers.readingTranscript,
-          flaggedWords,
+          flaggedWords: [],
           writingTopic: state.answers.writingTopic,
           writingText: state.answers.writingText,
           speakingTopic: state.answers.speakingTopic,
           speakingTranscript: state.answers.speakingTranscript
         },
         readingAudioBase64: state.answers.readingAudioBase64,
+        readingAudioMime: state.answers.readingAudioMime,
+        readingAudioExt: state.answers.readingAudioExt,
         speakingAudioBase64: state.answers.speakingAudioBase64,
+        speakingAudioMime: state.answers.speakingAudioMime,
+        speakingAudioExt: state.answers.speakingAudioExt,
         integrity: {
           tabBlurCount: state.integrity.tabBlurCount,
           pasteCount: state.integrity.pasteCount,
