@@ -492,7 +492,19 @@
     <div class="modal-panel">
       <div class="modal-toolbar">
         <strong>Editable Official Report (Click Any Text to Edit)</strong>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:#fff; background:#1E293B; padding:4px 8px; border-radius:6px; border:1.5px solid #C5A059;">
+            Final CEFR:
+            <select id="modalCefrSelect" style="background:#fff; color:#111827; border:none; border-radius:4px; padding:3px 6px; font-weight:700; font-size:12px; cursor:pointer;">
+              <option value="">— Pick Level —</option>
+              <option value="A1">A1</option>
+              <option value="A2">A2</option>
+              <option value="B1">B1</option>
+              <option value="B2">B2</option>
+              <option value="C1">C1</option>
+              <option value="C2">C2</option>
+            </select>
+          </label>
           <button id="saveEditedReportBtn" class="btn btn-gold btn-sm" type="button">Save Edits to Sheet</button>
           <button id="exportDocBtn" class="btn btn-outline btn-sm" type="button">Download .doc</button>
           <button id="copyFullReportBtn" class="btn btn-outline btn-sm" type="button">Copy Full Text</button>
@@ -1327,17 +1339,17 @@
                 </td>
                 <td>
                   <strong>Course / Programme / الدورة</strong><br />
-                  ${esc(sub.RecommendedCourse || sub.TargetTrack)}
+                  <span data-tlc-field="course">${esc(sub.RecommendedCourse || sub.TargetTrack)}</span>
                 </td>
               </tr>
               <tr>
                 <td>
                   <strong>Overall Result / النتيجة العامة</strong><br />
-                  ${esc(finalCefr)}
+                  <span data-tlc-field="overall-cefr">${esc(finalCefr)}</span>
                 </td>
                 <td>
                   <strong>Estimated CEFR Level / المستوى المتوقع</strong><br />
-                  ${esc(sub.ApprovedCEFR || sub.ProvisionalCEFR)}
+                  <span data-tlc-field="estimated-cefr">${esc(sub.ApprovedCEFR || sub.ProvisionalCEFR)}</span>
                 </td>
               </tr>
             </tbody>
@@ -1444,13 +1456,51 @@
         `;
       }
 
+      const modalSelect = $('modalCefrSelect');
+      if (modalSelect) {
+        modalSelect.value = ($('finalCefrInput') && $('finalCefrInput').value) || sub.ApprovedCEFR || '';
+        modalSelect.onchange = () => {
+          const chosen = modalSelect.value;
+          if ($('finalCefrInput')) $('finalCefrInput').value = chosen;
+          sub.ApprovedCEFR = chosen;
+          if (chosen) {
+            const curCourse = ($('courseInput') ? $('courseInput').value.trim() : (sub.RecommendedCourse || sub.TargetTrack || ''));
+            let updatedCourse = curCourse;
+            if (curCourse && /—\s*(A1|A2|B1|B2|C1|C2)\s*$/i.test(curCourse)) {
+              updatedCourse = curCourse.replace(/—\s*(A1|A2|B1|B2|C1|C2)\s*$/i, `— ${chosen}`);
+            } else if (curCourse) {
+              updatedCourse = `${curCourse} — ${chosen}`;
+            } else if (sub.TargetTrack) {
+              updatedCourse = `${sub.TargetTrack} — ${chosen}`;
+            }
+            if ($('courseInput')) $('courseInput').value = updatedCourse;
+            sub.RecommendedCourse = updatedCourse;
+            const courseEl = $('reportSheet').querySelector('[data-tlc-field="course"]');
+            if (courseEl) courseEl.textContent = updatedCourse;
+          }
+          const overallEl = $('reportSheet').querySelector('[data-tlc-field="overall-cefr"]');
+          if (overallEl) overallEl.textContent = chosen || '—';
+          const estEl = $('reportSheet').querySelector('[data-tlc-field="estimated-cefr"]');
+          if (estEl) estEl.textContent = chosen || sub.ProvisionalCEFR || '—';
+          modalSelect.style.outline = '';
+          if (chosen) showToast(`Final CEFR set to ${chosen}`);
+        };
+      }
+
       $('reportModal').classList.add('open');
 
       $('saveEditedReportBtn').onclick = async () => {
-        if (!$('finalCefrInput').value) {
-          showToast('Choose the final CEFR level first.');
+        const chosen = (modalSelect && modalSelect.value) || ($('finalCefrInput') && $('finalCefrInput').value) || '';
+        if (!chosen) {
+          if (modalSelect) {
+            modalSelect.style.outline = '3px solid #EF4444';
+            modalSelect.focus();
+          }
+          showToast('Pick a level in "Final CEFR" at the top of this window first.');
           return;
         }
+        if ($('finalCefrInput')) $('finalCefrInput').value = chosen;
+        sub.ApprovedCEFR = chosen;
         $('saveEditedReportBtn').disabled = true;
         $('saveEditedReportBtn').textContent = 'Saving...';
         try {
@@ -1466,10 +1516,11 @@
 
       $('copyFullReportBtn').onclick = () => copyText($('reportSheet').innerText, 'Full report');
       $('copyWaSummaryBtn').onclick = () => {
+        const activeCefr = (modalSelect && modalSelect.value) || sub.ApprovedCEFR || finalCefr;
         const wa = [
           `أهلاً بحضرتك يا ${sub.Name} في TLC Academy`,
           `نتيجة اختبار تحديد المستوى (Placement Test):`,
-          `• المستوى المعتمد (CEFR): ${finalCefr}`,
+          `• المستوى المعتمد (CEFR): ${activeCefr}`,
           `• الكورس المرشح: ${sub.RecommendedCourse || sub.TargetTrack}`,
           `• الاستماع: ${sub.ListeningNoteAR || '—'}`,
           `• القراءة: ${sub.ReadingNoteAR || '—'}`,
@@ -1525,9 +1576,14 @@
 
     $('printReportBtn').addEventListener('click', () => {
       const sub = state.submissions.find(s => s.SubmissionID === state.selectedId);
-      const chosen = $('finalCefrInput') ? $('finalCefrInput').value : (sub && sub.ApprovedCEFR);
+      const modalSelect = $('modalCefrSelect');
+      const chosen = (modalSelect && modalSelect.value) || ($('finalCefrInput') ? $('finalCefrInput').value : (sub && sub.ApprovedCEFR));
       if (!chosen) {
-        showToast('Choose the final CEFR level first.');
+        if (modalSelect) {
+          modalSelect.style.outline = '3px solid #EF4444';
+          modalSelect.focus();
+        }
+        showToast('Pick a level in "Final CEFR" at the top of this window first.');
         return;
       }
       const prevTitle = document.title;
