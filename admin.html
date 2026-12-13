@@ -355,10 +355,11 @@
 
     @media print {
       @page { size: A4; margin: 12mm; }
-      body * { visibility: hidden; }
-      #reportModal, #reportModal * { visibility: visible; }
-      #reportModal { position: absolute; inset: 0; background: #fff; padding: 0; display: block !important; }
-      .modal-panel { max-height: none; box-shadow: none; border-radius: 0; max-width: 100%; overflow: visible; }
+      html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+      body > *:not(#reportModal) { display: none !important; }
+      #reportModal { position: static !important; inset: auto !important; background: #fff !important; padding: 0 !important; display: block !important; overflow: visible !important; height: auto !important; }
+      .modal-panel { position: static !important; max-height: none !important; height: auto !important; box-shadow: none !important; border-radius: 0 !important; max-width: 100% !important; overflow: visible !important; }
+      #reportSheet { overflow: visible !important; height: auto !important; }
       .modal-toolbar, .docs-toolbar { display: none !important; }
       [contenteditable="true"] { outline: none !important; background: transparent !important; }
       .tlc-watermark { display: block !important; }
@@ -493,7 +494,7 @@
       <div class="modal-toolbar">
         <strong>Editable Official Report (Click Any Text to Edit)</strong>
         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:#fff; background:#1E293B; padding:4px 8px; border-radius:6px; border:1.5px solid #C5A059;">
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:#fff; background:#1E293B; padding:4px 8px; border-radius:6px; border:1.5px solid #D4A437;">
             Final CEFR:
             <select id="modalCefrSelect" style="background:#fff; color:#111827; border:none; border-radius:4px; padding:3px 6px; font-weight:700; font-size:12px; cursor:pointer;">
               <option value="">— Pick Level —</option>
@@ -1035,10 +1036,12 @@
                 ${esc(sub.Email)} • WhatsApp: <a href="https://wa.me/${esc(waClean)}" target="_blank" rel="noopener" style="color:var(--navy); font-weight:600;">${esc(sub.WhatsApp)}</a> • ${esc(sub.TargetTrack)} • ${esc(sub.Timestamp)}
               </div>
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button id="autoAnalyzeBtn" class="btn btn-gold btn-sm" type="button">✨ Auto-Analyze (Audio + Writing)</button>
-              <button id="pasteChatBtn" class="btn btn-outline btn-sm" type="button">📋 Paste from Correction Chat</button>
-              <button id="openReportBtn" class="btn btn-crimson btn-sm" type="button">Open Editable PDF Report</button>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <button id="openGoogleDocBtn" class="btn btn-crimson btn-sm" type="button" style="border:1.5px solid #D4A437;">📄 ${sub.ReportDocUrl ? 'Open Google Doc Report' : 'Create &amp; Open Google Doc'}</button>
+              ${sub.ReportDocUrl ? '<button id="rebuildGoogleDocBtn" class="btn btn-outline btn-sm" type="button" title="Regenerate a fresh Google Doc from current Sheet data">↻ Rebuild Doc</button>' : ''}
+              <button id="autoAnalyzeBtn" class="btn btn-gold btn-sm" type="button">✨ Auto-Analyze</button>
+              <button id="openReportBtn" class="btn btn-outline btn-sm" type="button">Quick Preview</button>
+              <button id="pasteChatBtn" class="btn btn-outline btn-sm" type="button">📋 Paste Chat</button>
             </div>
           </div>
 
@@ -1180,7 +1183,8 @@
           </div>
 
           <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end;">
-            <button id="previewReportBtn2" class="btn btn-outline" type="button">Open Editable PDF Report</button>
+            <button id="openGoogleDocBtn2" class="btn btn-gold" type="button">📄 ${sub.ReportDocUrl ? 'Open Google Doc Report' : 'Create &amp; Open Google Doc'}</button>
+            <button id="previewReportBtn2" class="btn btn-outline" type="button">Quick Preview</button>
             <button id="saveApproveBtn" class="btn btn-crimson" type="button">Save &amp; Approve Decision</button>
           </div>
         </div>
@@ -1268,6 +1272,50 @@
           $('saveApproveBtn').textContent = 'Save & Approve Decision';
         }
       });
+
+      const openOrCreateGoogleDoc = async (forceRegenerate = false) => {
+        syncEdits();
+        if (sub.ReportDocUrl && !forceRegenerate) {
+          window.open(sub.ReportDocUrl, '_blank', 'noopener');
+          return;
+        }
+        const btn1 = $('openGoogleDocBtn');
+        const btn2 = $('openGoogleDocBtn2');
+        const btnR = $('rebuildGoogleDocBtn');
+        const orig1 = btn1 ? btn1.textContent : '';
+        if (btn1) { btn1.disabled = true; btn1.textContent = 'Creating Google Doc...'; }
+        if (btn2) { btn2.disabled = true; btn2.textContent = 'Creating Google Doc...'; }
+        if (btnR) { btnR.disabled = true; }
+        showToast('Building formatted Google Doc...');
+        try {
+          const resp = await apiCall({
+            action: 'createReportDoc',
+            pin: state.pin,
+            submissionId: sub.SubmissionID,
+            forceRegenerate: forceRegenerate,
+            approvedCEFR: sub.ApprovedCEFR || '',
+            recommendedCourse: sub.RecommendedCourse || '',
+            assessorName: sub.AssessorName || 'D. Noman',
+            listeningNoteAR: sub.ListeningNoteAR || '',
+            readingNoteAR: sub.ReadingNoteAR || '',
+            writingNoteAR: sub.WritingNoteAR || '',
+            speakingNoteAR: sub.SpeakingNoteAR || ''
+          });
+          sub.ReportDocUrl = resp.docUrl;
+          renderDetail();
+          const win = window.open(resp.docUrl, '_blank', 'noopener');
+          showToast(win ? 'Google Doc opened!' : 'Google Doc ready! Click "Open Google Doc Report" to view.');
+        } catch (e) {
+          showToast('Google Doc error: ' + e.message);
+          if (btn1) { btn1.disabled = false; btn1.textContent = orig1; }
+          if (btn2) { btn2.disabled = false; btn2.textContent = orig1; }
+          if (btnR) { btnR.disabled = false; }
+        }
+      };
+
+      if ($('openGoogleDocBtn')) $('openGoogleDocBtn').addEventListener('click', () => openOrCreateGoogleDoc(false));
+      if ($('openGoogleDocBtn2')) $('openGoogleDocBtn2').addEventListener('click', () => openOrCreateGoogleDoc(false));
+      if ($('rebuildGoogleDocBtn')) $('rebuildGoogleDocBtn').addEventListener('click', () => openOrCreateGoogleDoc(true));
 
       const openReport = () => {
         syncEdits();
