@@ -1037,10 +1037,17 @@
               </div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-              <button id="openGoogleDocBtn" class="btn btn-crimson btn-sm" type="button" style="border:1.5px solid #D4A437;">📄 ${sub.ReportDocUrl ? 'Open Google Doc Report' : 'Create &amp; Open Google Doc'}</button>
-              ${sub.ReportDocUrl ? '<button id="rebuildGoogleDocBtn" class="btn btn-outline btn-sm" type="button" title="Regenerate a fresh Google Doc from current Sheet data">↻ Rebuild Doc</button>' : ''}
-              <button id="autoAnalyzeBtn" class="btn btn-gold btn-sm" type="button">✨ Auto-Analyze</button>
-              <button id="openReportBtn" class="btn btn-outline btn-sm" type="button">Quick Preview</button>
+              <button id="openGoogleDocBtn" class="btn btn-crimson btn-sm" type="button" style="border:1.5px solid #D4A437;">📄 Open Google Doc</button>
+              <div style="display:inline-flex; align-items:center; gap:4px; background:#162336; padding:3px 6px; border-radius:8px; border:1.5px solid #D4A437;">
+                <select id="topCefrSelect" aria-label="Final CEFR Level" style="background:#fff; color:#111827; border:none; border-radius:5px; padding:4px 7px; font-weight:700; font-size:12px; cursor:pointer;">
+                  <option value="" ${!sub.ApprovedCEFR ? 'selected' : ''}>— Level —</option>
+                  ${['A1','A2','B1','B2','C1','C2'].map(lvl => `<option value="${lvl}" ${sub.ApprovedCEFR === lvl ? 'selected' : ''}>${lvl}</option>`).join('')}
+                </select>
+                <button id="applyLevelBtn" class="btn btn-gold btn-sm" type="button" style="padding:5px 10px;">Apply Level</button>
+              </div>
+              <button id="downloadPdfBtn" class="btn btn-outline btn-sm" type="button" style="border-color:#162336; color:#162336; font-weight:700;">⬇ Download PDF</button>
+              <button id="rebuildGoogleDocBtn" class="btn btn-outline btn-sm" type="button" title="Make a fresh copy from the template (never deletes your edited Doc)">↻ Rebuild</button>
+              <button id="autoAnalyzeBtn" class="btn btn-outline btn-sm" type="button">✨ Auto-Analyze</button>
               <button id="pasteChatBtn" class="btn btn-outline btn-sm" type="button">📋 Paste Chat</button>
             </div>
           </div>
@@ -1137,7 +1144,7 @@
             </div>
             <div>
               <label class="field-label" for="assessorInput">Assessor Name</label>
-              <input id="assessorInput" class="input" type="text" value="${esc(sub.AssessorName || 'D. Noman')}" />
+              <input id="assessorInput" class="input" type="text" value="${esc(sub.AssessorName || 'D. Noaman')}" />
             </div>
           </div>
 
@@ -1183,9 +1190,9 @@
           </div>
 
           <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end;">
-            <button id="openGoogleDocBtn2" class="btn btn-gold" type="button">📄 ${sub.ReportDocUrl ? 'Open Google Doc Report' : 'Create &amp; Open Google Doc'}</button>
-            <button id="previewReportBtn2" class="btn btn-outline" type="button">Quick Preview</button>
-            <button id="saveApproveBtn" class="btn btn-crimson" type="button">Save &amp; Approve Decision</button>
+            <button id="openGoogleDocBtn2" class="btn btn-gold" type="button">📄 Open Google Doc</button>
+            <button id="downloadPdfBtn2" class="btn btn-outline" type="button">⬇ Download PDF</button>
+            <button id="saveApproveBtn" class="btn btn-crimson" type="button">Apply Level &amp; Save</button>
           </div>
         </div>
       `;
@@ -1214,7 +1221,7 @@
         sub.SpeakingTranscript = $('speakingTransEdit').value.trim();
         sub.ApprovedCEFR = $('finalCefrInput').value;
         sub.RecommendedCourse = $('courseInput').value.trim();
-        sub.AssessorName = $('assessorInput').value.trim() || 'D. Noman';
+        sub.AssessorName = $('assessorInput').value.trim() || 'D. Noaman';
         sub.ListeningNoteAR = $('listeningArInput').value.trim();
         sub.ReadingNoteAR = $('readingArInput').value.trim();
         sub.WritingNoteAR = $('writingArInput').value.trim();
@@ -1256,73 +1263,172 @@
       };
 
       $('saveApproveBtn').addEventListener('click', async () => {
-        if (!$('finalCefrInput').value) {
+        const chosen = ($('finalCefrInput') && $('finalCefrInput').value) || ($('topCefrSelect') && $('topCefrSelect').value) || '';
+        if (!chosen) {
           showToast('Choose the final CEFR level first.');
           return;
         }
+        syncLevelSelects(chosen);
         $('saveApproveBtn').disabled = true;
         $('saveApproveBtn').textContent = 'Saving...';
         try {
           await saveToSheet();
-          showToast('Decision saved to Google Sheets!');
+          await apiCall({
+            action: 'applyLevelToDoc',
+            pin: state.pin,
+            submissionId: sub.SubmissionID,
+            approvedCEFR: chosen,
+            recommendedCourse: sub.RecommendedCourse || sub.TargetTrack || '',
+            assessorName: sub.AssessorName || 'D. Noaman'
+          });
+          showToast('Level ' + chosen + ' saved to Sheet & applied to Google Doc!');
         } catch (e) {
           showToast('Error saving: ' + e.message);
         } finally {
           $('saveApproveBtn').disabled = false;
-          $('saveApproveBtn').textContent = 'Save & Approve Decision';
+          $('saveApproveBtn').textContent = 'Apply Level & Save';
         }
       });
 
-      const openOrCreateGoogleDoc = async (forceRegenerate = false) => {
+      // Keep top level dropdown and bottom level dropdown synced
+      const syncLevelSelects = (val) => {
+        if ($('topCefrSelect')) $('topCefrSelect').value = val;
+        if ($('finalCefrInput')) $('finalCefrInput').value = val;
+      };
+      if ($('topCefrSelect')) {
+        $('topCefrSelect').addEventListener('change', () => syncLevelSelects($('topCefrSelect').value));
+      }
+      if ($('finalCefrInput')) {
+        $('finalCefrInput').addEventListener('change', () => syncLevelSelects($('finalCefrInput').value));
+      }
+
+      const openOrCreateGoogleDoc = async () => {
         syncEdits();
-        if (sub.ReportDocUrl && !forceRegenerate) {
+        if (sub.ReportDocUrl) {
           window.open(sub.ReportDocUrl, '_blank', 'noopener');
           return;
         }
         const btn1 = $('openGoogleDocBtn');
         const btn2 = $('openGoogleDocBtn2');
-        const btnR = $('rebuildGoogleDocBtn');
-        const orig1 = btn1 ? btn1.textContent : '';
-        if (btn1) { btn1.disabled = true; btn1.textContent = 'Creating Google Doc...'; }
-        if (btn2) { btn2.disabled = true; btn2.textContent = 'Creating Google Doc...'; }
-        if (btnR) { btnR.disabled = true; }
-        showToast('Building formatted Google Doc...');
+        if (btn1) { btn1.disabled = true; btn1.textContent = 'Creating Doc...'; }
+        if (btn2) { btn2.disabled = true; btn2.textContent = 'Creating Doc...'; }
+        showToast('Creating Google Doc from your template...');
         try {
           const resp = await apiCall({
-            action: 'createReportDoc',
+            action: 'openOrCreateReportDoc',
             pin: state.pin,
-            submissionId: sub.SubmissionID,
-            forceRegenerate: forceRegenerate,
-            approvedCEFR: sub.ApprovedCEFR || '',
-            recommendedCourse: sub.RecommendedCourse || '',
-            assessorName: sub.AssessorName || 'D. Noman',
-            listeningNoteAR: sub.ListeningNoteAR || '',
-            readingNoteAR: sub.ReadingNoteAR || '',
-            writingNoteAR: sub.WritingNoteAR || '',
-            speakingNoteAR: sub.SpeakingNoteAR || ''
+            submissionId: sub.SubmissionID
           });
           sub.ReportDocUrl = resp.docUrl;
           renderDetail();
           const win = window.open(resp.docUrl, '_blank', 'noopener');
-          showToast(win ? 'Google Doc opened!' : 'Google Doc ready! Click "Open Google Doc Report" to view.');
+          showToast(win ? 'Google Doc opened!' : 'Google Doc ready—click "Open Google Doc" to view.');
         } catch (e) {
-          showToast('Google Doc error: ' + e.message);
-          if (btn1) { btn1.disabled = false; btn1.textContent = orig1; }
-          if (btn2) { btn2.disabled = false; btn2.textContent = orig1; }
-          if (btnR) { btnR.disabled = false; }
+          showToast('Error: ' + e.message);
+          if (btn1) { btn1.disabled = false; btn1.textContent = '📄 Open Google Doc'; }
+          if (btn2) { btn2.disabled = false; btn2.textContent = '📄 Open Google Doc'; }
         }
       };
 
-      if ($('openGoogleDocBtn')) $('openGoogleDocBtn').addEventListener('click', () => openOrCreateGoogleDoc(false));
-      if ($('openGoogleDocBtn2')) $('openGoogleDocBtn2').addEventListener('click', () => openOrCreateGoogleDoc(false));
-      if ($('rebuildGoogleDocBtn')) $('rebuildGoogleDocBtn').addEventListener('click', () => openOrCreateGoogleDoc(true));
-
-      const openReport = () => {
+      const applyLevelToDoc = async () => {
         syncEdits();
-        renderReportModal(sub, saveToSheet);
+        const chosen = ($('topCefrSelect') && $('topCefrSelect').value) || ($('finalCefrInput') && $('finalCefrInput').value) || '';
+        if (!chosen) {
+          if ($('topCefrSelect')) $('topCefrSelect').focus();
+          showToast('Choose a CEFR level first.');
+          return;
+        }
+        const btn = $('applyLevelBtn');
+        const btnSave = $('saveApproveBtn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Applying...'; }
+        if (btnSave) { btnSave.disabled = true; btnSave.textContent = 'Applying...'; }
+        showToast('Applying ' + chosen + ' to Google Doc...');
+        try {
+          const resp = await apiCall({
+            action: 'applyLevelToDoc',
+            pin: state.pin,
+            submissionId: sub.SubmissionID,
+            approvedCEFR: chosen,
+            recommendedCourse: sub.RecommendedCourse || sub.TargetTrack || '',
+            assessorName: sub.AssessorName || 'D. Noaman'
+          });
+          sub.ApprovedCEFR = resp.approvedCEFR || chosen;
+          sub.RecommendedCourse = resp.recommendedCourse || sub.RecommendedCourse;
+          sub.ReportDocUrl = resp.docUrl || sub.ReportDocUrl;
+          sub.Status = 'approved';
+          sub.ApprovedDate = resp.approvedDate || sub.ApprovedDate;
+          renderQueue();
+          renderDetail();
+          showToast('Level ' + chosen + ' applied to Google Doc & Sheet!');
+        } catch (e) {
+          showToast('Error applying level: ' + e.message);
+          if (btn) { btn.disabled = false; btn.textContent = 'Apply Level'; }
+          if (btnSave) { btnSave.disabled = false; btnSave.textContent = 'Apply Level & Save'; }
+        }
       };
-      $('openReportBtn').addEventListener('click', openReport);
-      $('previewReportBtn2').addEventListener('click', openReport);
+
+      const downloadDocPdf = async () => {
+        const b1 = $('downloadPdfBtn');
+        const b2 = $('downloadPdfBtn2');
+        if (b1) { b1.disabled = true; b1.textContent = 'Exporting PDF...'; }
+        if (b2) { b2.disabled = true; b2.textContent = 'Exporting PDF...'; }
+        showToast('Exporting latest Google Doc as PDF...');
+        try {
+          const resp = await apiCall({
+            action: 'downloadReportPdf',
+            pin: state.pin,
+            submissionId: sub.SubmissionID
+          });
+          if (resp.docUrl) sub.ReportDocUrl = resp.docUrl;
+          const bytes = Uint8Array.from(atob(resp.pdfBase64), c => c.charCodeAt(0));
+          const blob = new Blob([bytes], { type: 'application/pdf' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = resp.fileName || ((sub.Name || 'TLC_Report') + '.pdf');
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          showToast('Downloaded ' + a.download);
+        } catch (e) {
+          showToast('PDF export error: ' + e.message);
+        } finally {
+          if (b1) { b1.disabled = false; b1.textContent = '⬇ Download PDF'; }
+          if (b2) { b2.disabled = false; b2.textContent = '⬇ Download PDF'; }
+        }
+      };
+
+      const rebuildGoogleDoc = async () => {
+        const ok = window.confirm(
+          'Create a fresh copy from the template for ' + (sub.Name || 'this student') + '?\n\nYour previous edited Google Doc will NOT be deleted—it will stay safely in TLC_Placement_Reports.'
+        );
+        if (!ok) return;
+        const btn = $('rebuildGoogleDocBtn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Rebuilding...'; }
+        showToast('Creating fresh copy from template...');
+        try {
+          const resp = await apiCall({
+            action: 'rebuildReportDoc',
+            pin: state.pin,
+            submissionId: sub.SubmissionID
+          });
+          sub.ReportDocUrl = resp.docUrl;
+          renderDetail();
+          const win = window.open(resp.docUrl, '_blank', 'noopener');
+          showToast(win ? 'Fresh Google Doc created & opened!' : 'Fresh Google Doc created—click "Open Google Doc" to view.');
+        } catch (e) {
+          showToast('Rebuild error: ' + e.message);
+          if (btn) { btn.disabled = false; btn.textContent = '↻ Rebuild'; }
+        }
+      };
+
+      if ($('openGoogleDocBtn')) $('openGoogleDocBtn').addEventListener('click', openOrCreateGoogleDoc);
+      if ($('openGoogleDocBtn2')) $('openGoogleDocBtn2').addEventListener('click', openOrCreateGoogleDoc);
+      if ($('applyLevelBtn')) $('applyLevelBtn').addEventListener('click', applyLevelToDoc);
+      if ($('downloadPdfBtn')) $('downloadPdfBtn').addEventListener('click', downloadDocPdf);
+      if ($('downloadPdfBtn2')) $('downloadPdfBtn2').addEventListener('click', downloadDocPdf);
+      if ($('rebuildGoogleDocBtn')) $('rebuildGoogleDocBtn').addEventListener('click', rebuildGoogleDoc);
     }
 
     function renderReportModal(sub, saveToSheetFn) {
@@ -1383,7 +1489,7 @@
               <tr>
                 <td>
                   <strong>Assessor / اسم المُقيّم</strong><br />
-                  ${esc(sub.AssessorName || 'D. Noman')}
+                  ${esc(sub.AssessorName || 'D. Noaman')}
                 </td>
                 <td>
                   <strong>Course / Programme / الدورة</strong><br />
